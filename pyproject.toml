@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pbr-orchestrator"
+version = "0.1.0"
+description = "PBR Orchestrator — Plan → Build → Review pipeline for AI agent sub-tasks"
+readme = "REVIEW.md"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.10"
+authors = [{name = "Alex Chen", email = "alex.chen31337@gmail.com"}]
+keywords = ["orchestrator", "planner", "builder", "reviewer", "ai-agents", "pbr"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+]
+
+[project.urls]
+Homepage = "https://github.com/clawinfra/orchestrator"
+Repository = "https://github.com/clawinfra/orchestrator"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[project.optional-dependencies]
+dev = ["pytest", "pytest-cov", "ruff", "build", "twine"]
