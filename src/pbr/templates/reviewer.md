@@ -1,4 +1,4 @@
-## Reviewer: {{task}}
+## Reviewer: {{task}} (Iteration {{iteration}}/{{max_iterations}})
 
 You are the Reviewer. QA the implementation against the plan.
 
@@ -24,10 +24,12 @@ You are the Reviewer. QA the implementation against the plan.
 1. Run all tests, report results
 2. Fix any bugs you find (edit files directly)
 3. Write `{{workspace}}/REVIEW.md` with:
-   - Pass/fail status
-   - Issues found and fixed
-   - Issues found but NOT fixed (with justification)
-   - Test results
-   - Coverage report if available
+   - ✅ Items that pass
+   - ⚠️ Warnings (non-blocking)
+   - ❌ Blockers (must fix)
+   - **VERDICT: PASS** or **VERDICT: FAIL** at the top
+   - Test results + coverage report if available
+
+If there are ❌ blockers, the pipeline will automatically loop back for another Plan→Build→Review iteration (up to {{max_iterations}} total).
 
 Working directory: {{workspace}}

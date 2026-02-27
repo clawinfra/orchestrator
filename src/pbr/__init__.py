@@ -39,6 +39,7 @@ def init_pipeline(
     skip_phases: list[str] | None = None,
     timeout: int = 600,
     retries: int = 1,
+    max_iterations: int = 3,
 ) -> SpawnInstruction | DoneResult:
     """Initialize a new pipeline and return the first spawn instruction."""
     ws = Path(workspace)
@@ -55,6 +56,8 @@ def init_pipeline(
     }
 
     state = init_state(ws, task, **config)
+    state.max_iterations = max_iterations
+    save_state(ws, state)
 
     # Handle skipped phases
     if skip_phases:
@@ -91,8 +94,13 @@ def complete_phase(
     *,
     artifacts: list[str] | None = None,
     error: str | None = None,
+    review_verdict: str | None = None,
 ) -> None:
-    """Mark the current running phase as completed or failed."""
+    """Mark the current running phase as completed or failed.
+    
+    For the review phase, pass review_verdict="pass" or "fail" to control
+    whether the pipeline loops back for another iteration.
+    """
     ws = Path(workspace)
     state = load_state(ws)
     if state is None:
@@ -104,6 +112,21 @@ def complete_phase(
     phase = state.current_phase
     status = "failed" if error else "completed"
     state = advance_phase(state, phase, status, artifacts=artifacts, error=error)
+
+    # Store review verdict for iteration logic
+    if phase == "review" and review_verdict is not None:
+        state.review_verdict = review_verdict
+
+    # Auto-detect verdict from REVIEW.md if not explicitly provided
+    if phase == "review" and review_verdict is None and not error:
+        review_file = ws / "REVIEW.md"
+        if review_file.exists():
+            content = review_file.read_text().lower()
+            if "❌" in content or "blocker" in content.lower():
+                state.review_verdict = "fail"
+            else:
+                state.review_verdict = "pass"
+
     save_state(ws, state)
 
 

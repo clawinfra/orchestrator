@@ -63,12 +63,15 @@ def get_context_files(phase: str, workspace: Path) -> dict[str, str]:
 
 def _fallback_template(phase: str) -> str:
     if phase == "plan":
-        return """## Planner: {{task}}
+        return """## Planner: {{task}} (Iteration {{iteration}}/{{max_iterations}})
 
 You are the Planner. Produce a detailed technical spec. Do NOT write code.
 
 ### Task
 {{task}}
+
+### Previous Review Findings
+{{review_content}}
 
 ### Deliver
 Write the plan to `{{workspace}}/PLAN.md` containing:
@@ -79,6 +82,9 @@ Write the plan to `{{workspace}}/PLAN.md` containing:
 5. Error handling strategy
 6. Test plan
 7. Constraints and assumptions
+
+If this is iteration 2+, focus the plan on addressing the review findings above.
+Do NOT rewrite everything — produce a focused patch plan for the issues found.
 
 Be specific. The Builder will implement exactly what you specify.
 Working directory: {{cwd}}"""
@@ -127,6 +133,12 @@ You are the Reviewer. QA the implementation against the plan.
 ### Deliver
 1. Run all tests, report results
 2. Fix any bugs you find
-3. Write `{{workspace}}/REVIEW.md`
+3. Write `{{workspace}}/REVIEW.md` with:
+   - ✅ Items that pass
+   - ⚠️ Warnings (non-blocking)
+   - ❌ Blockers (must fix)
+   - **VERDICT: PASS** or **VERDICT: FAIL** at the top
+
+If there are ❌ blockers, the pipeline will automatically loop back for another Plan→Build→Review iteration (up to {{max_iterations}} total).
 
 Working directory: {{workspace}}"""

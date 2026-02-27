@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 
 from pbr.phases import PHASE_ORDER, get_context_files, get_default_template
-from pbr.state import PBRState, detect_stale, advance_phase
+from pbr.state import PBRState, detect_stale, advance_phase, start_new_iteration, save_state
 
 
 def determine_next_phase(state: PBRState) -> str | None:
@@ -43,7 +43,21 @@ def determine_next_phase(state: PBRState) -> str | None:
         if pr.status == "running":
             return phase
 
-    return None  # All done
+    # All phases done — check if review found blockers and we can iterate
+    review_pr = state.phases.get("review")
+    if (
+        review_pr
+        and review_pr.status == "completed"
+        and state.review_verdict == "fail"
+        and state.iteration < state.max_iterations
+    ):
+        # Loop back: reset all phases for a new iteration
+        state = start_new_iteration(state)
+        ws = Path(state.workspace)
+        save_state(ws, state)
+        return "plan"  # Start from plan again
+
+    return None  # All done or max iterations reached
 
 
 def build_phase_prompt(
@@ -60,6 +74,12 @@ def build_phase_prompt(
     cwd = os.getcwd()
     plan_content = context.get("PLAN.md", "(No plan found)")
 
+    # Inject review findings for re-plan iterations
+    review_content = ""
+    review_file = workspace / "REVIEW.md"
+    if state.iteration > 1 and phase == "plan" and review_file.exists():
+        review_content = review_file.read_text()
+
     # Build file listing for review
     file_listing = ""
     for fname, content in sorted(context.items()):
@@ -72,6 +92,9 @@ def build_phase_prompt(
     prompt = prompt.replace("{{cwd}}", cwd)
     prompt = prompt.replace("{{plan_content}}", plan_content)
     prompt = prompt.replace("{{file_listing}}", file_listing or "(No implementation files found)")
+    prompt = prompt.replace("{{review_content}}", review_content or "(No previous review)")
+    prompt = prompt.replace("{{iteration}}", str(state.iteration))
+    prompt = prompt.replace("{{max_iterations}}", str(state.max_iterations))
 
     return prompt
 
@@ -99,7 +122,14 @@ def collect_artifacts(workspace: Path, phase: str) -> list[str]:
 
 def generate_report(state: PBRState, workspace: Path) -> str:
     """Generate a summary report of the pipeline."""
-    lines = ["# PBR Pipeline Report", f"**Task:** {state.task}", f"**Workspace:** {state.workspace}", ""]
+    lines = [
+        "# PBR Pipeline Report",
+        f"**Task:** {state.task}",
+        f"**Workspace:** {state.workspace}",
+        f"**Iteration:** {state.iteration}/{state.max_iterations}",
+        f"**Review verdict:** {state.review_verdict or 'N/A'}",
+        "",
+    ]
 
     all_success = True
     total_duration = 0.0

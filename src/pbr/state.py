@@ -34,7 +34,10 @@ class PBRState:
     phases: dict[str, PhaseRecord]
     current_phase: str | None = None
     config: dict = field(default_factory=dict)
-    version: int = 1
+    version: int = 2
+    iteration: int = 1
+    max_iterations: int = 3
+    review_verdict: str | None = None  # "pass" | "fail" | None
 
 
 def _now_iso() -> str:
@@ -63,6 +66,9 @@ def load_state(workspace: Path) -> PBRState | None:
         current_phase=data.get("current_phase"),
         config=data.get("config", {}),
         version=data.get("version", 1),
+        iteration=data.get("iteration", 1),
+        max_iterations=data.get("max_iterations", 3),
+        review_verdict=data.get("review_verdict"),
     )
 
 
@@ -79,6 +85,9 @@ def save_state(workspace: Path, state: PBRState) -> None:
         "current_phase": state.current_phase,
         "config": state.config,
         "phases": {name: asdict(pr) for name, pr in state.phases.items()},
+        "iteration": state.iteration,
+        "max_iterations": state.max_iterations,
+        "review_verdict": state.review_verdict,
     }
 
     tmp_file.write_text(json.dumps(data, indent=2))
@@ -144,6 +153,22 @@ def advance_phase(
         pr.status = "skipped"
         state.current_phase = None
 
+    return state
+
+
+def start_new_iteration(state: PBRState) -> PBRState:
+    """Reset phases for a new iteration (review found blockers)."""
+    state.iteration += 1
+    state.review_verdict = None
+    for name, pr in state.phases.items():
+        pr.status = "pending"
+        pr.started_at = None
+        pr.completed_at = None
+        pr.duration_seconds = None
+        pr.attempt = 0
+        pr.error = None
+        # Keep artifacts from previous iterations
+    state.current_phase = None
     return state
 
 

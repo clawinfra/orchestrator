@@ -40,6 +40,7 @@ def cmd_run(args: argparse.Namespace) -> None:
         skip_phases=skip or None,
         timeout=args.timeout,
         retries=args.retries,
+        max_iterations=args.max_iterations,
     )
     _output_json(result)
 
@@ -58,6 +59,7 @@ def cmd_complete(args: argparse.Namespace) -> None:
         args.workspace,
         artifacts=args.artifacts or [],
         error=args.error,
+        review_verdict=args.review_verdict,
     )
     print(json.dumps({"status": "ok"}))
 
@@ -70,6 +72,8 @@ def cmd_status(args: argparse.Namespace) -> None:
         return
 
     print(f"Task: {state.task}")
+    print(f"Iteration: {state.iteration}/{state.max_iterations}")
+    print(f"Review verdict: {state.review_verdict or 'N/A'}")
     print(f"Current phase: {state.current_phase or 'none'}")
     print()
     for phase in PHASE_ORDER:
@@ -96,6 +100,8 @@ def cmd_reset(args: argparse.Namespace) -> None:
         for name in PHASE_ORDER:
             state.phases[name] = PhaseRecord(name=name)
         state.current_phase = None
+        state.iteration = 1
+        state.review_verdict = None
     elif args.phase:
         from pbr.state import PhaseRecord
         if args.phase in state.phases:
@@ -121,6 +127,7 @@ def main(argv: list[str] | None = None) -> None:
     p_run.add_argument("--skip-review", action="store_true")
     p_run.add_argument("--timeout", type=int, default=600)
     p_run.add_argument("--retries", type=int, default=1)
+    p_run.add_argument("--max-iterations", type=int, default=3, help="Max PBR loop iterations (review→plan→build→review)")
     p_run.set_defaults(func=cmd_run)
 
     # next
@@ -133,6 +140,7 @@ def main(argv: list[str] | None = None) -> None:
     p_complete.add_argument("--workspace", required=True)
     p_complete.add_argument("--artifacts", nargs="*")
     p_complete.add_argument("--error")
+    p_complete.add_argument("--review-verdict", choices=["pass", "fail"], help="Review verdict (auto-detected from REVIEW.md if not set)")
     p_complete.set_defaults(func=cmd_complete)
 
     # status

@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 import pytest
 from pbr.state import (
     load_state, save_state, init_state,
-    advance_phase, detect_stale, STATE_FILENAME,
+    advance_phase, detect_stale, start_new_iteration, STATE_FILENAME,
 )
 from pbr.phases import PHASE_ORDER, get_model_for_phase, get_default_template, get_context_files
 from pbr.pipeline import determine_next_phase, build_phase_prompt, collect_artifacts, generate_report
@@ -409,3 +409,185 @@ class TestCLI:
     def test_no_command(self, capsys):
         with pytest.raises(SystemExit):
             cli_main([])
+
+
+# ── Iteration Loop Tests ────────────────────────────────────────────
+
+
+class TestIterationLoop:
+    """Tests for the review→plan iteration loop."""
+
+    def test_start_new_iteration_resets_phases(self, tmp_path):
+        state = init_state(tmp_path, "test task")
+        state = advance_phase(state, "plan", "running")
+        state = advance_phase(state, "plan", "completed")
+        state = advance_phase(state, "build", "running")
+        state = advance_phase(state, "build", "completed")
+        state = advance_phase(state, "review", "running")
+        state = advance_phase(state, "review", "completed")
+        state.review_verdict = "fail"
+        state.max_iterations = 3
+
+        state = start_new_iteration(state)
+        assert state.iteration == 2
+        assert state.review_verdict is None
+        for phase in PHASE_ORDER:
+            assert state.phases[phase].status == "pending"
+
+    def test_iteration_loops_on_fail_verdict(self, tmp_path):
+        """Full cycle: plan→build→review(fail) → should loop back to plan."""
+        state = init_state(tmp_path, "test task", max_iterations=3)
+        state.max_iterations = 3
+        save_state(tmp_path, state)
+
+        # Iteration 1: plan
+        result = next_phase(tmp_path)
+        assert isinstance(result, SpawnInstruction)
+        assert "plan" in result.label
+        complete_phase(tmp_path)
+
+        # Iteration 1: build
+        result = next_phase(tmp_path)
+        assert isinstance(result, SpawnInstruction)
+        assert "build" in result.label
+        complete_phase(tmp_path)
+
+        # Iteration 1: review with blocker
+        result = next_phase(tmp_path)
+        assert isinstance(result, SpawnInstruction)
+        assert "review" in result.label
+        # Write a REVIEW.md with a blocker
+        (tmp_path / "REVIEW.md").write_text("## Review\n❌ Blocker: missing tests\n")
+        complete_phase(tmp_path)  # auto-detect verdict = fail
+
+        state = load_state(tmp_path)
+        assert state.review_verdict == "fail"
+
+        # Should loop back to plan (iteration 2)
+        result = next_phase(tmp_path)
+        assert isinstance(result, SpawnInstruction)
+        assert "plan" in result.label
+
+        state = load_state(tmp_path)
+        assert state.iteration == 2
+
+    def test_iteration_stops_on_pass_verdict(self, tmp_path):
+        """plan→build→review(pass) → should be done."""
+        init_pipeline(task="test", workspace=tmp_path, max_iterations=3)
+
+        # plan
+        complete_phase(tmp_path)
+        next_phase(tmp_path)
+
+        # build
+        complete_phase(tmp_path)
+        next_phase(tmp_path)
+
+        # review - pass
+        (tmp_path / "REVIEW.md").write_text("## Review\n✅ All good\n")
+        complete_phase(tmp_path)
+
+        state = load_state(tmp_path)
+        assert state.review_verdict == "pass"
+
+        result = next_phase(tmp_path)
+        assert isinstance(result, DoneResult)
+
+    def test_iteration_stops_at_max(self, tmp_path):
+        """Should stop after max_iterations even if review keeps failing."""
+        state = init_state(tmp_path, "test task", max_iterations=2)
+        state.max_iterations = 2
+        save_state(tmp_path, state)
+
+        for iteration in range(2):
+            # plan
+            next_phase(tmp_path)
+            complete_phase(tmp_path)
+            # build
+            next_phase(tmp_path)
+            complete_phase(tmp_path)
+            # review - fail
+            next_phase(tmp_path)
+            (tmp_path / "REVIEW.md").write_text("❌ Still broken\n")
+            complete_phase(tmp_path)
+
+        # Should be done now (iteration 2 = max)
+        result = next_phase(tmp_path)
+        # After iteration 2 review fails but we're at max, so done
+        assert isinstance(result, DoneResult)
+
+    def test_explicit_review_verdict(self, tmp_path):
+        """Explicit verdict overrides auto-detection."""
+        init_pipeline(task="test", workspace=tmp_path)
+
+        complete_phase(tmp_path)  # plan
+        next_phase(tmp_path)
+        complete_phase(tmp_path)  # build
+        next_phase(tmp_path)
+
+        # Review with pass content but explicit fail
+        (tmp_path / "REVIEW.md").write_text("✅ All looks good\n")
+        complete_phase(tmp_path, review_verdict="fail")
+
+        state = load_state(tmp_path)
+        assert state.review_verdict == "fail"
+
+    def test_replan_includes_review_content(self, tmp_path):
+        """On iteration 2+, planner should get review findings."""
+        state = init_state(tmp_path, "test task")
+        state.max_iterations = 3
+        state.iteration = 2
+        (tmp_path / "REVIEW.md").write_text("❌ Missing error handling\n")
+        save_state(tmp_path, state)
+
+        # Reset phases for iteration 2
+        for phase in PHASE_ORDER:
+            state.phases[phase].status = "pending"
+        state = advance_phase(state, "plan", "running")
+        save_state(tmp_path, state)
+
+        prompt = build_phase_prompt(state, "plan", tmp_path)
+        assert "Missing error handling" in prompt
+
+    def test_spawner_label_includes_iteration(self, tmp_path):
+        """Labels should include iteration number for iteration 2+."""
+        state = init_state(tmp_path, "test task")
+        state.iteration = 2
+        save_state(tmp_path, state)
+
+        instruction = create_spawn_instruction(state, "plan", "test prompt")
+        assert "-i2" in instruction.label
+
+    def test_spawner_label_no_suffix_for_iteration_1(self, tmp_path):
+        """Iteration 1 labels should not have -i1 suffix."""
+        state = init_state(tmp_path, "test task")
+        assert state.iteration == 1
+
+        instruction = create_spawn_instruction(state, "plan", "test prompt")
+        assert "-i" not in instruction.label
+
+    def test_reset_all_resets_iteration(self, tmp_path):
+        """Reset --all should also reset iteration state."""
+        init_pipeline(task="t", workspace=tmp_path)
+        state = load_state(tmp_path)
+        state.iteration = 3
+        state.review_verdict = "fail"
+        save_state(tmp_path, state)
+
+        cli_main(["reset", "--workspace", str(tmp_path), "--all"])
+        state = load_state(tmp_path)
+        assert state.iteration == 1
+        assert state.review_verdict is None
+
+    def test_status_shows_iteration(self, tmp_path, capsys):
+        """Status should show iteration info."""
+        init_pipeline(task="t", workspace=tmp_path, max_iterations=5)
+        cli_main(["status", "--workspace", str(tmp_path)])
+        out = capsys.readouterr().out
+        assert "Iteration: 1/5" in out
+
+    def test_cli_max_iterations(self, tmp_path, capsys):
+        """CLI should accept --max-iterations."""
+        cli_main(["run", "--task", "t", "--workspace", str(tmp_path), "--max-iterations", "5"])
+        state = load_state(tmp_path)
+        assert state.max_iterations == 5

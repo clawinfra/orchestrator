@@ -32,9 +32,10 @@ def create_spawn_instruction(state: PBRState, phase: str, prompt: str) -> SpawnI
     model = get_model_for_phase(phase, state.config)
     timeout = state.config.get("timeout", 600)
 
-    # Build a label from task
+    # Build a label from task with iteration
     task_slug = state.task.lower().replace(" ", "-")[:30]
-    label = f"pbr-{phase}-{task_slug}"
+    iter_suffix = f"-i{state.iteration}" if state.iteration > 1 else ""
+    label = f"pbr-{phase}-{task_slug}{iter_suffix}"
 
     return SpawnInstruction(
         action="spawn",
