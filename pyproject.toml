@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "pbr-orchestrator"
 version = "0.1.0"
 description = "PBR Orchestrator — Plan → Build → Review pipeline for AI agent sub-tasks"
-readme = "REVIEW.md"
+readme = "README.md"
 license = {text = "Apache-2.0"}
 requires-python = ">=3.10"
 authors = [{name = "Alex Chen", email = "alex.chen31337@gmail.com"}]
